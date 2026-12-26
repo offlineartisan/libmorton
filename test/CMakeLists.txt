@@ -63,3 +63,37 @@ target_link_libraries(libmorton-test-zen2
     libmorton::libmorton
   )
 #add_test(libmorton-test-zen2 libmorton-test-zen2)
+
+add_executable(libmorton-test-3d-parity
+  "test3D_morton_parity.cpp"
+  )
+target_compile_options(libmorton-test-3d-parity
+  PRIVATE
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>: # GCC and clang
+      -Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:Intel>: # Intel
+      $<IF:$<PLATFORM_ID:Windows>, /W3, -w3>>
+    $<$<CXX_COMPILER_ID:MSVC>: # MSVC
+      /W3>
+  )
+target_link_libraries(libmorton-test-3d-parity
+  PRIVATE
+    libmorton::libmorton
+  )
+add_test(libmorton-test-3d-parity libmorton-test-3d-parity)
+
+add_executable(libmorton-test-3d-parity-bmi2
+  "test3D_morton_parity.cpp"
+  )
+target_compile_options(libmorton-test-3d-parity-bmi2
+  PRIVATE
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang>>: # GCC and clang
+      -march=haswell -Wall -Wextra -Wpedantic>
+    $<$<CXX_COMPILER_ID:MSVC>: # MSVC
+      /arch:AVX2 /W3>
+  )
+target_link_libraries(libmorton-test-3d-parity-bmi2
+  PRIVATE
+    libmorton::libmorton
+  )
+add_test(libmorton-test-3d-parity-bmi2 libmorton-test-3d-parity-bmi2)

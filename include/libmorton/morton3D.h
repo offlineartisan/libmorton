@@ -4,6 +4,7 @@
 // Warning: morton.h will always point to the functions that use the fastest available method.
 
 #include <algorithm>
+#include <stddef.h>
 #include <stdint.h>
 #include <math.h>
 #include "morton3D_LUTs.h"
@@ -19,6 +20,8 @@ namespace libmorton {
 	template<typename morton, typename coord> inline morton m3D_e_LUT(const coord x, const coord y, const coord z);
 	template<typename morton, typename coord> inline morton m3D_e_LUT_ET(const coord x, const coord y, const coord z);
 	template<typename morton, typename coord> inline morton m3D_e_magicbits(const coord x, const coord y, const coord z);
+	inline void m3D_e_magicbits_batch(const uint32_t* x, const uint32_t* y, const uint32_t* z, uint32_t* out, const size_t count);
+	inline void m3D_e_magicbits_batch(const uint64_t* x, const uint64_t* y, const uint64_t* z, uint64_t* out, const size_t count);
 	template<typename morton, typename coord> inline morton m3D_e_for(const coord x, const coord y, const coord z);
 	template<typename morton, typename coord> inline morton m3D_e_for_ET(const coord x, const coord y, const coord z);
 
@@ -34,8 +37,12 @@ namespace libmorton {
 	// ENCODE 3D Morton code : Pre-Shifted LookUpTable (sLUT)
 	template<typename morton, typename coord>
 	inline morton m3D_e_sLUT(const coord x, const coord y, const coord z) {
+		// Each step shifts answer left by 24 bits, so at most ceil(sizeof(morton)*8 / 24)
+		// coordinate bytes can survive in the returned Morton code (2 for 32-bit, 3 for 64-bit).
+		constexpr unsigned int max_bytes = static_cast<unsigned int>((sizeof(morton) * 8u + 23u) / 24u);
+		constexpr unsigned int loops = (sizeof(coord) < max_bytes) ? static_cast<unsigned int>(sizeof(coord)) : max_bytes;
 		morton answer = 0;
-		for (unsigned int i = sizeof(coord); i > 0; --i) {
+		for (unsigned int i = loops; i > 0; --i) {
 			unsigned int shift = (i - 1) * 8;
 			answer =
 				answer << 24 |
@@ -49,8 +56,10 @@ namespace libmorton {
 	// ENCODE 3D Morton code : LookUpTable (LUT)
 	template<typename morton, typename coord>
 	inline morton m3D_e_LUT(const coord x, const coord y, const coord z) {
+		constexpr unsigned int max_bytes = static_cast<unsigned int>((sizeof(morton) * 8u + 23u) / 24u);
+		constexpr unsigned int loops = (sizeof(coord) < max_bytes) ? static_cast<unsigned int>(sizeof(coord)) : max_bytes;
 		morton answer = 0;
-		for (unsigned int i = sizeof(coord); i > 0; --i) {
+		for (unsigned int i = loops; i > 0; --i) {
 			unsigned int shift = (i - 1) * 8;
 			answer =
 				answer << 24 |
@@ -96,21 +105,78 @@ namespace libmorton {
 		return (answer_z << 2) | (answer_y << 1) | answer_x;
 	}
 
-	// Magicbits masks (3D encode)
-	static uint_fast32_t magicbit3D_masks32_encode[6] = { 0x000003ff, 0, 0x30000ff, 0x0300f00f, 0x30c30c3, 0x9249249 }; // we add a 0 on position 1 in this array to use same code for 32-bit and 64-bit cases
-	static uint_fast64_t magicbit3D_masks64_encode[6] = { 0x1fffff, 0x1f00000000ffff, 0x1f0000ff0000ff, 0x100f00f00f00f00f, 0x10c30c30c30c30c3, 0x1249249249249249 };
+	// Magicbits masks (3D encode):
+	// 32-bit spreads low 10 bits [9..0] to positions 3k (k=0..9, max 0x09249249 <= UINT32_MAX).
+	// 64-bit spreads low 21 bits [20..0] to positions 3k (k=0..20, max 0x1249249249249249 <= UINT64_MAX).
+	// Index 1 in the 32-bit array is 0 to preserve layout compatibility with the 6-element table.
+	static constexpr uint32_t magicbit3D_masks32_encode[6] = {
+		0x000003ffu, 0u, 0x030000ffu, 0x0300f00fu, 0x030c30c3u, 0x09249249u
+	};
+	static constexpr uint64_t magicbit3D_masks64_encode[6] = {
+		0x00000000001fffffull, 0x001f00000000ffffull, 0x001f0000ff0000ffull,
+		0x100f00f00f00f00full, 0x10c30c30c30c30c3ull, 0x1249249249249249ull
+	};
+
+	// Magicbits masks (3D decode): exact inverse of the encode cascade above.
+	static constexpr uint32_t magicbit3D_masks32_decode[6] = {
+		0u, 0x000003ffu, 0x030000ffu, 0x0300f00fu, 0x030c30c3u, 0x09249249u
+	};
+	static constexpr uint64_t magicbit3D_masks64_decode[6] = {
+		0x00000000001fffffull, 0x001f00000000ffffull, 0x001f0000ff0000ffull,
+		0x100f00f00f00f00full, 0x10c30c30c30c30c3ull, 0x1249249249249249ull
+	};
+
+	namespace detail {
+		template<bool Is64>
+		struct morton3D_magicbits;
+
+		template<>
+		struct morton3D_magicbits<false> {
+			static inline uint32_t splitBy3(const uint32_t a) {
+				uint32_t x = a & magicbit3D_masks32_encode[0];
+				x = (x | (x << 16)) & magicbit3D_masks32_encode[2];
+				x = (x | (x << 8))  & magicbit3D_masks32_encode[3];
+				x = (x | (x << 4))  & magicbit3D_masks32_encode[4];
+				x = (x | (x << 2))  & magicbit3D_masks32_encode[5];
+				return x;
+			}
+			static inline uint32_t getThirdBits(const uint32_t m) {
+				uint32_t x = m & magicbit3D_masks32_decode[5];
+				x = (x ^ (x >> 2))  & magicbit3D_masks32_decode[4];
+				x = (x ^ (x >> 4))  & magicbit3D_masks32_decode[3];
+				x = (x ^ (x >> 8))  & magicbit3D_masks32_decode[2];
+				x = (x ^ (x >> 16)) & magicbit3D_masks32_decode[1];
+				return x;
+			}
+		};
+
+		template<>
+		struct morton3D_magicbits<true> {
+			static inline uint64_t splitBy3(const uint64_t a) {
+				uint64_t x = a & magicbit3D_masks64_encode[0];
+				x = (x | (x << 32)) & magicbit3D_masks64_encode[1];
+				x = (x | (x << 16)) & magicbit3D_masks64_encode[2];
+				x = (x | (x << 8))  & magicbit3D_masks64_encode[3];
+				x = (x | (x << 4))  & magicbit3D_masks64_encode[4];
+				x = (x | (x << 2))  & magicbit3D_masks64_encode[5];
+				return x;
+			}
+			static inline uint64_t getThirdBits(const uint64_t m) {
+				uint64_t x = m & magicbit3D_masks64_decode[5];
+				x = (x ^ (x >> 2))  & magicbit3D_masks64_decode[4];
+				x = (x ^ (x >> 4))  & magicbit3D_masks64_decode[3];
+				x = (x ^ (x >> 8))  & magicbit3D_masks64_decode[2];
+				x = (x ^ (x >> 16)) & magicbit3D_masks64_decode[1];
+				x = (x ^ (x >> 32)) & magicbit3D_masks64_decode[0];
+				return x;
+			}
+		};
+	}
 
 	// HELPER METHOD: Magic bits encoding (helper method)
 	template<typename morton, typename coord>
 	static inline morton morton3D_SplitBy3bits(const coord a) {
-		const morton* masks = (sizeof(morton) <= 4) ? reinterpret_cast<const morton*>(magicbit3D_masks32_encode) : reinterpret_cast<const morton*>(magicbit3D_masks64_encode);
-		morton x = ((morton)a) & masks[0];
-		if (sizeof(morton) == 8) { x = (x | (uint_fast64_t)x << 32) & masks[1]; } // for 64-bit case
-		x = (x | x << 16) & masks[2];
-		x = (x | x << 8)  & masks[3];
-		x = (x | x << 4)  & masks[4];
-		x = (x | x << 2)  & masks[5];
-		return x;
+		return static_cast<morton>(detail::morton3D_magicbits<(sizeof(morton) > 4)>::splitBy3(static_cast<morton>(a)));
 	}
 
 	// ENCODE 3D Morton code : Magic bits method
@@ -118,6 +184,27 @@ namespace libmorton {
 	template<typename morton, typename coord>
 	inline morton m3D_e_magicbits(const coord x, const coord y, const coord z) {
 		return morton3D_SplitBy3bits<morton, coord>(x) | (morton3D_SplitBy3bits<morton, coord>(y) << 1) | (morton3D_SplitBy3bits<morton, coord>(z) << 2);
+	}
+
+	// ENCODE 3D Morton codes in batch : Magic bits method (auto-vectorizes to SSE2 / AVX2 / NEON)
+	// Encodes `count` 10-bit coordinate triples (x[i], y[i], z[i]) into 30-bit Morton codes out[i].
+	inline void m3D_e_magicbits_batch(const uint32_t* x, const uint32_t* y, const uint32_t* z, uint32_t* out, const size_t count) {
+		for (size_t i = 0; i < count; ++i) {
+			const uint32_t bx = detail::morton3D_magicbits<false>::splitBy3(x[i]);
+			const uint32_t by = detail::morton3D_magicbits<false>::splitBy3(y[i]);
+			const uint32_t bz = detail::morton3D_magicbits<false>::splitBy3(z[i]);
+			out[i] = bx | (by << 1) | (bz << 2);
+		}
+	}
+
+	// Encodes `count` 21-bit coordinate triples (x[i], y[i], z[i]) into 63-bit Morton codes out[i].
+	inline void m3D_e_magicbits_batch(const uint64_t* x, const uint64_t* y, const uint64_t* z, uint64_t* out, const size_t count) {
+		for (size_t i = 0; i < count; ++i) {
+			const uint64_t bx = detail::morton3D_magicbits<true>::splitBy3(x[i]);
+			const uint64_t by = detail::morton3D_magicbits<true>::splitBy3(y[i]);
+			const uint64_t bz = detail::morton3D_magicbits<true>::splitBy3(z[i]);
+			out[i] = bx | (by << 1) | (bz << 2);
+		}
 	}
 
 	// ENCODE 3D Morton code : For loop
@@ -222,21 +309,10 @@ namespace libmorton {
 		return;
 	}
 
-	// Magicbits masks (3D decode)
-	static uint_fast32_t magicbit3D_masks32_decode[6] = { 0, 0x000003ff, 0x30000ff, 0x0300f00f, 0x30c30c3, 0x9249249 }; // we add a 0 on position 0 in this array to use same code for 32-bit and 64-bit cases
-	static uint_fast64_t magicbit3D_masks64_decode[6] = { 0x1fffff, 0x1f00000000ffff, 0x1f0000ff0000ff, 0x100f00f00f00f00f, 0x10c30c30c30c30c3, 0x1249249249249249 };
-
 	// HELPER METHOD for Magic bits decoding
 	template<typename morton, typename coord>
 	static inline coord morton3D_GetThirdBits(const morton m) {
-		morton* masks = (sizeof(morton) <= 4) ? reinterpret_cast<morton*>(magicbit3D_masks32_decode) : reinterpret_cast<morton*>(magicbit3D_masks64_decode);
-		morton x = m & masks[5];
-		x = (x ^ (x >> 2)) & masks[4];
-		x = (x ^ (x >> 4)) & masks[3];
-		x = (x ^ (x >> 8)) & masks[2];
-		x = (x ^ (x >> 16)) & masks[1];
-		if (sizeof(morton) > 4) { x = (x ^ ((uint_fast64_t)x >> 32)) & masks[0]; }
-		return static_cast<coord>(x);
+		return static_cast<coord>(detail::morton3D_magicbits<(sizeof(morton) > 4)>::getThirdBits(m));
 	}
 
 	// DECODE 3D Morton code : Magic bits

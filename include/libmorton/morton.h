@@ -61,6 +61,32 @@ namespace libmorton {
 	}
 #endif
 
+	// BATCH ENCODING (3D)
+	// Encodes `count` coordinate triples (x[i], y[i], z[i]) into out[i].
+	// 32-bit expects 10-bit coordinates (< 1024); 64-bit expects 21-bit coordinates (< 2097152).
+	// `out` must not overlap `x`, `y`, or `z`.
+	inline void morton3D_32_encode_batch(
+		const uint32_t* x, const uint32_t* y, const uint32_t* z,
+		uint32_t* out, const size_t count) {
+		m3D_e_magicbits_batch(x, y, z, out, count);
+	}
+
+	inline void morton3D_64_encode_batch(
+		const uint64_t* x, const uint64_t* y, const uint64_t* z,
+		uint64_t* out, const size_t count) {
+#if defined(__BMI2__) && !defined(__znver1__) && !defined(__znver2__)
+		for (size_t i = 0; i < count; ++i) {
+			out[i] = m3D_e_BMI<uint64_t, uint64_t>(x[i], y[i], z[i]);
+		}
+#elif defined(__AVX2__)
+		m3D_e_magicbits_batch(x, y, z, out, count);
+#else
+		for (size_t i = 0; i < count; ++i) {
+			out[i] = m3D_e_sLUT<uint64_t, uint64_t>(x[i], y[i], z[i]);
+		}
+#endif
+	}
+
 	// DECODING
 
 #if defined(__BMI2__) || defined(__AVX2__)
