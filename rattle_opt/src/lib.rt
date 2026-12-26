@@ -1,0 +1,81 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved `libmorton_base` (scalar) and `libmorton_opt` (AVX2 SIMD)
+//! 30-bit and 63-bit 3D Morton Z-order batch encoders.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libmorton_rattle_morton3d_32_encode_base(
+    x: &[u32],
+    y: &[u32],
+    z: &[u32],
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    libmorton_base::morton3d_32_encode_base(x, y, z, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libmorton_rattle_morton3d_32_encode_opt(
+    x: &[u32],
+    y: &[u32],
+    z: &[u32],
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    libmorton_opt::morton3d_32_encode_opt(x, y, z, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libmorton_rattle_morton3d_64_encode_base(
+    x: &[u64],
+    y: &[u64],
+    z: &[u64],
+    out: &mut [u64],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    libmorton_base::morton3d_64_encode_base(x, y, z, out, n);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn libmorton_rattle_morton3d_64_encode_opt(
+    x: &[u64],
+    y: &[u64],
+    z: &[u64],
+    out: &mut [u64],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    libmorton_opt::morton3d_64_encode_opt(x, y, z, out, n);
+}

@@ -1,0 +1,160 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved AVX2 `u32x8` & `u64x4` batch 3D Morton Z-order encoders reusing
+//! `@rattle_dsp_proofs//dsp_core` primitives, bit-exact (`0 LSB`) to `libmorton_base`.
+
+use core::simd::prelude::*;
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+fn morton32_u32x8(x: u32x8, y: u32x8, z: u32x8) -> u32x8
+    ensures {
+        (l : ℕ) → l < 8 →
+            get_or result l 0 ≡ specs.libmorton32_spec (get_or x l 0) (get_or y l 0) (get_or z l 0)
+    }
+{
+    let ex = dsp_core::expand_bits2_u32x8(x);
+    let ey = dsp_core::expand_bits2_u32x8(y);
+    let ez = dsp_core::expand_bits2_u32x8(z);
+    let sy = ey << u32x8::splat(1u32);
+    let sz = ez << u32x8::splat(2u32);
+    (sz | sy) | ex
+}
+
+#[inline(always)]
+fn morton64_u64x4(x: u64x4, y: u64x4, z: u64x4) -> u64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            get_or result l 0 ≡ specs.libmorton64_spec (get_or x l 0) (get_or y l 0) (get_or z l 0)
+    }
+{
+    let ex = dsp_core::expand_bits2_u64x4(x);
+    let ey = dsp_core::expand_bits2_u64x4(y);
+    let ez = dsp_core::expand_bits2_u64x4(z);
+    let sy = ey << u64x4::splat(1u64);
+    let sz = ez << u64x4::splat(2u64);
+    (sz | sy) | ex
+}
+
+/// AVX2 8-lane `u32x8` 30-bit 3D Morton Z-order batch encoder, proved bit-exact to `morton3d_32_encode_base`.
+#[inline(never)]
+pub fn morton3d_32_encode_opt(
+    x: &[u32],
+    y: &[u32],
+    z: &[u32],
+    out: &mut [u32],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures value {
+        (i : ℕ) → i < n →
+            get_or out.new i 0 ≡ specs.libmorton32_spec (get_or x.now i 0) (get_or y.now i 0) (get_or z.now i 0)
+    }
+    ensures tail {
+        (i : ℕ) → n ≤ i → get_or out.new i 0 ≡ get_or out.old i 0
+    }
+{
+    let mut iv: usize = 0;
+    while iv + 8 <= n {
+        let vx = dsp_core::load_u32x8(x, iv);
+        let vy = dsp_core::load_u32x8(y, iv);
+        let vz = dsp_core::load_u32x8(z, iv);
+        let vm = morton32_u32x8(vx, vy, vz);
+        dsp_core::store_u32x8(out, iv, vm);
+        iv += 8;
+    }
+    let mut i: usize = iv;
+    while i < n {
+        out[i] = dsp_core::morton32_scalar(z[i], y[i], x[i]);
+        i += 1;
+    }
+}
+
+/// AVX2 4-lane `u64x4` 63-bit 3D Morton Z-order batch encoder, proved bit-exact to `morton3d_64_encode_base`.
+#[inline(never)]
+pub fn morton3d_64_encode_opt(
+    x: &[u64],
+    y: &[u64],
+    z: &[u64],
+    out: &mut [u64],
+    n: usize,
+)
+    requires {
+        (n ≤ length x.now)
+        × (n ≤ length y.now)
+        × (n ≤ length z.now)
+        × (n ≤ length out.old)
+    }
+    ensures len { length out.new ≡ length out.old }
+    ensures value {
+        (i : ℕ) → i < n →
+            get_or out.new i 0 ≡ specs.libmorton64_spec (get_or x.now i 0) (get_or y.now i 0) (get_or z.now i 0)
+    }
+    ensures tail {
+        (i : ℕ) → n ≤ i → get_or out.new i 0 ≡ get_or out.old i 0
+    }
+{
+    let mut iv: usize = 0;
+    while iv + 4 <= n {
+        let vx = dsp_core::load_u64x4(x, iv);
+        let vy = dsp_core::load_u64x4(y, iv);
+        let vz = dsp_core::load_u64x4(z, iv);
+        let vm = morton64_u64x4(vx, vy, vz);
+        dsp_core::store_u64x4(out, iv, vm);
+        iv += 4;
+    }
+    let mut i: usize = iv;
+    while i < n {
+        out[i] = dsp_core::morton64_scalar(z[i], y[i], x[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn opt_matches_base_morton3d() {
+    let x32 = [0u32, 1, 2, 7, 15, 63, 255, 511, 777, 1022, 0x3ff];
+    let y32 = [0u32, 0, 3, 9, 31, 127, 254, 512, 888, 1021, 0x3ff];
+    let z32 = [0u32, 4, 5, 11, 63, 255, 253, 513, 999, 1020, 0x3ff];
+    let mut b32 = [0u32; 11];
+    let mut o32 = [0u32; 11];
+    libmorton_base::morton3d_32_encode_base(&x32, &y32, &z32, &mut b32, 11);
+    morton3d_32_encode_opt(&x32, &y32, &z32, &mut o32, 11);
+    assert_eq!(o32[0], b32[0]);
+    assert_eq!(o32[1], b32[1]);
+    assert_eq!(o32[2], b32[2]);
+    assert_eq!(o32[3], b32[3]);
+    assert_eq!(o32[4], b32[4]);
+    assert_eq!(o32[5], b32[5]);
+    assert_eq!(o32[6], b32[6]);
+    assert_eq!(o32[7], b32[7]);
+    assert_eq!(o32[8], b32[8]);
+    assert_eq!(o32[9], b32[9]);
+    assert_eq!(o32[10], b32[10]);
+
+    let x64 = [0u64, 1, 2, 1023, 4096, 65535, 131072, 524287, 1048576, 2000000, 0x1f_ffff];
+    let y64 = [0u64, 0, 3, 1022, 8192, 65534, 262144, 524288, 1500000, 2000001, 0x1f_ffff];
+    let z64 = [0u64, 4, 5, 1021, 16384, 65533, 524288, 999999, 1750000, 2000002, 0x1f_ffff];
+    let mut b64 = [0u64; 11];
+    let mut o64 = [0u64; 11];
+    libmorton_base::morton3d_64_encode_base(&x64, &y64, &z64, &mut b64, 11);
+    morton3d_64_encode_opt(&x64, &y64, &z64, &mut o64, 11);
+    assert_eq!(o64[0], b64[0]);
+    assert_eq!(o64[1], b64[1]);
+    assert_eq!(o64[2], b64[2]);
+    assert_eq!(o64[3], b64[3]);
+    assert_eq!(o64[4], b64[4]);
+    assert_eq!(o64[5], b64[5]);
+    assert_eq!(o64[6], b64[6]);
+    assert_eq!(o64[7], b64[7]);
+    assert_eq!(o64[8], b64[8]);
+    assert_eq!(o64[9], b64[9]);
+    assert_eq!(o64[10], b64[10]);
+}

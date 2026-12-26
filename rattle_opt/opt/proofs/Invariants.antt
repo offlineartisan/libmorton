@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.libmorton_base.specs use libmorton32_spec, libmorton64_spec
+from Rattle.libmorton_opt.crate.given use morton3d_32_encode_opt-given, morton3d_64_encode_opt-given
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub morton3d_32_encode_opt {𝓁} : morton3d_32_encode_opt-given {𝓁, _}
+morton3d_32_encode_opt = record {
+  loop-iv = λ now.
+    (now.iv ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.iv → get_or now.out.old k 0 ≡ libmorton32_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+    × ((k : ℕ) → now.iv ≤ k → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  loop-iv-measure = λ now. now.n - now.iv;
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.i → get_or now.out.old k 0 ≡ libmorton32_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+    × ((k : ℕ) → now.i ≤ k → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub morton3d_64_encode_opt {𝓁} : morton3d_64_encode_opt-given {𝓁, _}
+morton3d_64_encode_opt = record {
+  loop-iv = λ now.
+    (now.iv ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.iv → get_or now.out.old k 0 ≡ libmorton64_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+    × ((k : ℕ) → now.iv ≤ k → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  loop-iv-measure = λ now. now.n - now.iv;
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (length now.out.old ≡ length now.args.out.old)
+    × ((k : ℕ) → k < now.i → get_or now.out.old k 0 ≡ libmorton64_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+    × ((k : ℕ) → now.i ≤ k → get_or now.out.old k 0 ≡ get_or now.args.out.old k 0);
+  loop-i-measure = λ now. now.n - now.i;
+}

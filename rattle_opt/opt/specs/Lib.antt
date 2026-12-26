@@ -1,0 +1,4 @@
+-- Re-exports `libmorton_base` specs so `libmorton_opt` proves exact bit-for-bit (`0 LSB`)
+-- refinement against the scalar baseline model.
+
+pub from Rattle.libmorton_base.specs use libmorton32_spec, libmorton64_spec
