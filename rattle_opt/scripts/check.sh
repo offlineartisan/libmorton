@@ -13,8 +13,8 @@ trap 'rm -rf "$WORK"' EXIT
 echo "=== [1/7] Rattle proofs (dsp_core, base, opt) & bridge build ==="
 (
     cd "$RATTLE_OPT"
-    bazel test --disk_cache="$DISK_CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
-    bazel build --disk_cache="$DISK_CACHE" //:libmorton_bridge //:liblibmorton_rattle.so
+    bazel test --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$DISK_CACHE" @rattle_dsp_proofs//dsp_core:dsp_core_test //base/... //opt/...
+    bazel build --override_module=rattle="${RATTLE_DSP:-$HOME/rattle}/rattle" --override_module=rattle_dsp_proofs="${RATTLE_DSP:-$HOME/rattle}/proofs" --disk_cache="$DISK_CACHE" //:libmorton_bridge //:liblibmorton_rattle.so
     bazel shutdown
 )
 
@@ -24,7 +24,7 @@ if grep -rnE '\baxiom\b|\bpostulate\b|proved\s*=\s*False|\bunproved\b' \
     echo "FAIL: found axiom/postulate/unproved/proved=False" >&2
     exit 1
 fi
-dup_out="$(python3 /home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py --min 2 --extra "$RATTLE_OPT")"
+dup_out="$(python3 ${RATTLE_DSP:-$HOME/rattle}/docs/dsp/tools/dup_scan.py --min 2 --extra "$RATTLE_OPT")"
 echo "$dup_out"
 if echo "$dup_out" | grep -q "libmorton"; then
     echo "FAIL: dup_scan reported duplicate in libmorton" >&2
