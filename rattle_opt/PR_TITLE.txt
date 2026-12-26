@@ -1,0 +1,1 @@
+Speed up 3D Morton encoding with constexpr magicbits masks, capped sLUT loops, and batch encode
